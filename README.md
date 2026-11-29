@@ -135,6 +135,8 @@ Exit codes (documented so agents can branch on them):
 
 * UIDs are per mailbox. After `imapx move`, the message has a **new** UID in the
   target mailbox - address it with `MAILBOX/<new-uid>`.
+* UID lists are sent as compact ranges (`1990:4179`), so `--dry-run` stays short
+  even for `all`.
 * `imapx show` fetches the whole message (`BODY.PEEK[]`) and only prints up to
   `--max-body-bytes`; large mails cost one full download.
 * HTML-only mails are converted to text by mail-parser; `--html` gives you the

@@ -356,12 +356,38 @@ fn tls_connector() -> Result<native_tls::TlsConnector, AppError> {
         .map_err(|e| AppError::network(format!("tls setup: {e}")))
 }
 
-/// Comma separated UID set.
+/// IMAP sequence set for a UID list, with consecutive runs collapsed
+/// (`1,2,3,7` -> `1:3,7`). Keeps commands and `--dry-run` output short.
 pub fn uid_set(uids: &[u32]) -> String {
-    uids.iter()
-        .map(|uid| uid.to_string())
-        .collect::<Vec<_>>()
-        .join(",")
+    if uids.is_empty() {
+        return String::new();
+    }
+    let mut sorted: Vec<u32> = uids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+
+    let mut parts: Vec<String> = Vec::new();
+    let mut start = sorted[0];
+    let mut previous = sorted[0];
+    for uid in sorted.iter().skip(1).copied() {
+        if uid == previous + 1 {
+            previous = uid;
+            continue;
+        }
+        parts.push(range(start, previous));
+        start = uid;
+        previous = uid;
+    }
+    parts.push(range(start, previous));
+    parts.join(",")
+}
+
+fn range(start: u32, end: u32) -> String {
+    if start == end {
+        start.to_string()
+    } else {
+        format!("{start}:{end}")
+    }
 }
 
 /// Quote a mailbox name for the wire (`"a b"`, `"a\\b"`).
@@ -468,9 +494,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uid_set_is_comma_separated() {
-        assert_eq!(uid_set(&[1, 2, 3]), "1,2,3");
+    fn uid_set_collapses_runs() {
+        assert_eq!(uid_set(&[1, 2, 3]), "1:3");
+        assert_eq!(uid_set(&[1, 2, 3, 7]), "1:3,7");
+        assert_eq!(uid_set(&[7, 3, 1]), "1,3,7");
+        assert_eq!(uid_set(&[42]), "42");
         assert_eq!(uid_set(&[]), "");
+    }
+
+    #[test]
+    fn uid_set_ignores_duplicates() {
+        assert_eq!(uid_set(&[5, 5, 6]), "5:6");
     }
 
     #[test]
