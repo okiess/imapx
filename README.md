@@ -159,3 +159,17 @@ secrets), `connection.rs` (TLS/login plus the `MailClient` trait),
 
 SMTP/sending, attachment download, OAuth2, mailbox creation, full-text search
 beyond IMAP `SEARCH`, offline cache/daemon mode.
+
+## Server quirks this CLI already handles
+
+* **UTF-7 mailbox names** - servers send `Gel&APY-schte Elemente`, imapx shows
+  and accepts `Gelöschte Elemente` (RFC 3501 modified UTF-7, encoded/decoded in
+  `src/utf7.rs`). Use the decoded name everywhere, including `trash` in the config.
+* **Empty `UID SEARCH` results** - some servers (grommunio) answer with a bare
+  `* SEARCH ` line that imap 2.4 mis-parses. imapx treats it as "no matches" and
+  never sends anything else on that connection apart from `LOGOUT`.
+* **`STATUS` attributes** - `Session::status` drops them in imap 2.4, so
+  `--counts` parses the raw response itself.
+* **Client panics** - as a last resort a panic inside the IMAP client is turned
+  into exit code 5 with a short message instead of a stack trace (`--debug`
+  keeps the original panic output).

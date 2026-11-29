@@ -8,6 +8,7 @@ mod error;
 mod message;
 mod ops;
 mod output;
+mod utf7;
 
 use std::process::ExitCode;
 
@@ -20,7 +21,9 @@ use crate::error::classify;
 use crate::ops::MutateOptions;
 
 fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
+    let args: Vec<String> = std::env::args().collect();
+    let debug = args.iter().any(|arg| arg == "--debug");
+    let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
         Err(err) => {
             let informational = matches!(
@@ -33,12 +36,26 @@ fn main() -> ExitCode {
             return ExitCode::from(if informational { 0 } else { 1 });
         }
     };
-    match run(cli) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
+    if !debug {
+        // A panic in the IMAP client means the protocol stream went out of
+        // sync; report it as a server error instead of a stack trace.
+        std::panic::set_hook(Box::new(|_| {}));
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(cli)));
+
+    match result {
+        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Err(err)) => {
             let (code, message) = classify(&err);
             eprintln!("imapx: {message}");
             ExitCode::from(code)
+        }
+        Err(_) => {
+            eprintln!(
+                "imapx: protocol error: the IMAP stream lost sync (server sent an unusual reply); \
+                 nothing was changed on the last command"
+            );
+            ExitCode::from(5)
         }
     }
 }

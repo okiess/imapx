@@ -12,6 +12,7 @@ use imap::types::{Flag, NameAttribute};
 
 use crate::config::{Account, Security};
 use crate::error::{AppError, from_imap};
+use crate::utf7;
 
 /// Server capabilities we care about.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -116,7 +117,7 @@ impl<T: Read + Write> MailClient for imap::Session<T> {
         Ok(names
             .iter()
             .map(|name| MailboxEntry {
-                name: name.name().to_string(),
+                name: utf7::decode(name.name()),
                 attributes: name.attributes().iter().map(attribute_name).collect(),
                 delimiter: name.delimiter().map(str::to_string),
                 selectable: !name
@@ -133,7 +134,7 @@ impl<T: Read + Write> MailClient for imap::Session<T> {
         let response = self
             .run_command_and_read_response(format!(
                 "STATUS {} (MESSAGES UNSEEN)",
-                quote_mailbox(mailbox)
+                quote_mailbox(&utf7::encode(mailbox))
             ))
             .map_err(|e| from_imap("STATUS", e))?;
         parse_status(&response)
@@ -141,24 +142,39 @@ impl<T: Read + Write> MailClient for imap::Session<T> {
     }
 
     fn examine(&mut self, mailbox: &str) -> Result<(), AppError> {
-        self.examine(mailbox)
+        imap::Session::examine(self, utf7::encode(mailbox))
             .map(|_| ())
             .map_err(|e| from_imap("EXAMINE", e))
     }
 
     fn select(&mut self, mailbox: &str) -> Result<(), AppError> {
-        self.select(mailbox)
+        imap::Session::select(self, utf7::encode(mailbox))
             .map(|_| ())
             .map_err(|e| from_imap("SELECT", e))
     }
 
     fn search(&mut self, criteria: &str) -> Result<Vec<u32>, AppError> {
-        let mut uids: Vec<u32> = self
-            .uid_search(criteria)
-            .map_err(|e| from_imap("UID SEARCH", e))?
-            .into_iter()
-            .collect();
+        // `Session::uid_search` mis-parses empty result sets (`* SEARCH ` with a
+        // trailing space, as sent by grommunio) and desynchronises the command
+        // tags, so the raw response is parsed here.
+        let response = match self.run_command_and_read_response(format!("UID SEARCH {criteria}")) {
+            Ok(response) => response,
+            // Some servers (grommunio) answer an empty result with `* SEARCH `
+            // including a trailing space, which imap-proto 0.10 rejects. The
+            // crate leaves the tagged reply unread in that case, so nothing
+            // else may be sent on this connection afterwards - callers treat an
+            // empty result as the end of the work for that mailbox.
+            Err(imap::Error::Parse(imap::error::ParseError::Invalid(line)))
+                if is_empty_search_line(&line) =>
+            {
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(from_imap("UID SEARCH", error)),
+        };
+        let mut uids = parse_search(&response)
+            .ok_or_else(|| AppError::server("UID SEARCH: unexpected response"))?;
         uids.sort_unstable();
+        uids.dedup();
         Ok(uids)
     }
 
@@ -207,12 +223,12 @@ impl<T: Read + Write> MailClient for imap::Session<T> {
     }
 
     fn copy(&mut self, uids: &[u32], target: &str) -> Result<(), AppError> {
-        self.uid_copy(uid_set(uids), target)
+        self.uid_copy(uid_set(uids), utf7::encode(target))
             .map_err(|e| from_imap("UID COPY", e))
     }
 
     fn move_to(&mut self, uids: &[u32], target: &str) -> Result<(), AppError> {
-        self.uid_mv(uid_set(uids), target)
+        self.uid_mv(uid_set(uids), utf7::encode(target))
             .map_err(|e| from_imap("UID MOVE", e))
     }
 
@@ -238,7 +254,10 @@ impl<T: Read + Write> MailClient for imap::Session<T> {
     }
 
     fn logout(&mut self) -> Result<(), AppError> {
-        self.logout().map_err(|e| from_imap("LOGOUT", e))
+        // Deliberately no response read: `logout` must never fail or panic, and
+        // a previous command may have left the stream desynchronised.
+        let _ = self.run_command("LOGOUT");
+        Ok(())
     }
 }
 
@@ -369,6 +388,58 @@ fn parse_status(response: &[u8]) -> Option<MailboxStatus> {
     Some(status)
 }
 
+/// True when the unparsable payload is an empty `* SEARCH` result line.
+fn is_empty_search_line(line: &[u8]) -> bool {
+    String::from_utf8_lossy(line)
+        .lines()
+        .any(|part| part.trim_end() == "* SEARCH")
+}
+
+/// Parse the untagged lines of a `UID SEARCH` response.
+///
+/// Handles both `* SEARCH 1 2 3` and the `* ESEARCH ... UID ALL 1:3` form.
+fn parse_search(response: &[u8]) -> Option<Vec<u32>> {
+    let text = String::from_utf8_lossy(response);
+    let mut uids = Vec::new();
+    let mut saw_search = false;
+
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("* SEARCH") {
+            saw_search = true;
+            uids.extend(
+                rest.split_whitespace()
+                    .filter_map(|token| token.parse::<u32>().ok()),
+            );
+        } else if let Some(rest) = line.strip_prefix("* ESEARCH") {
+            saw_search = true;
+            // `* ESEARCH (TAG "a5") UID ALL 1:3,7`
+            if let Some(position) = rest.find(" ALL ") {
+                for token in rest[position + 5..].split_whitespace() {
+                    for part in token.split(',') {
+                        match part.split_once(':') {
+                            Some((first, last)) => {
+                                if let (Ok(first), Ok(last)) =
+                                    (first.parse::<u32>(), last.parse::<u32>())
+                                {
+                                    uids.extend(first..=last);
+                                }
+                            }
+                            None => {
+                                if let Ok(uid) = part.parse::<u32>() {
+                                    uids.push(uid);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if saw_search { Some(uids) } else { None }
+}
+
 fn flag_name(flag: &Flag<'_>) -> String {
     match flag {
         Flag::Seen => "\\Seen".into(),
@@ -414,6 +485,39 @@ mod tests {
     fn parses_status_without_unseen() {
         let parsed = parse_status(b"* STATUS Trash (MESSAGES 0 UNSEEN 0)\r\n").expect("status");
         assert_eq!(parsed.messages, 0);
+    }
+
+    #[test]
+    fn recognises_empty_search_lines() {
+        assert!(is_empty_search_line(b"* SEARCH \r\n"));
+        assert!(is_empty_search_line(b"* SEARCH \r\nA4 OK done\r\n"));
+        assert!(!is_empty_search_line(b"* SEARCH 1 2\r\n"));
+        assert!(!is_empty_search_line(b"* BAD something\r\n"));
+    }
+
+    #[test]
+    fn parses_empty_search_response() {
+        assert_eq!(parse_search(b"* SEARCH \r\n"), Some(Vec::new()));
+        assert_eq!(parse_search(b"* SEARCH\r\n"), Some(Vec::new()));
+    }
+
+    #[test]
+    fn parses_search_uids() {
+        assert_eq!(
+            parse_search(b"* SEARCH 1 4 9\r\n").expect("search"),
+            vec![1, 4, 9]
+        );
+    }
+
+    #[test]
+    fn parses_esearch_ranges() {
+        let response = b"* ESEARCH (TAG \"a5\") UID ALL 1:3,7\r\n";
+        assert_eq!(parse_search(response).expect("esearch"), vec![1, 2, 3, 7]);
+    }
+
+    #[test]
+    fn rejects_unknown_search_response() {
+        assert!(parse_search(b"* OK nothing here\r\n").is_none());
     }
 
     #[test]
