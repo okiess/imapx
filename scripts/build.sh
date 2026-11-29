@@ -3,10 +3,10 @@
 #
 # Usage:
 #   scripts/build.sh              # checks + release build, prints binary path/size
-#   scripts/build.sh --install    # same, then copy to $HOME/bin/imapx
+#   scripts/build.sh --install    # same, then copy to ~/.local/bin/imapx
 #   scripts/build.sh --skip-checks
 #
-# Environment: BINDIR (default $HOME/bin) for --install.
+# Environment: BINDIR (default ~/.local/bin) for --install.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -44,7 +44,8 @@ step "built $BINARY ($SIZE)"
 "$BINARY" --version
 
 if [ "$INSTALL" -eq 1 ]; then
-    BINDIR=${BINDIR:-$HOME/bin}
+    # ~/.local/bin is the usual place for user-installed binaries (uv, pipx, ...).
+    BINDIR=${BINDIR:-$HOME/.local/bin}
     step "install to $BINDIR/imapx"
     mkdir -p "$BINDIR"
     install -m 755 "$BINARY" "$BINDIR/imapx"

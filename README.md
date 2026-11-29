@@ -16,7 +16,7 @@ imapx config check            # verify config, TLS, login, trash detection
 ## Install
 
 ```sh
-scripts/build.sh --install    # builds and copies to ~/bin/imapx
+scripts/build.sh --install    # builds and copies to ~/.local/bin/imapx
 cargo install --path .        # alternative: cargo-managed install
 ```
 
@@ -148,7 +148,7 @@ Exit codes (documented so agents can branch on them):
 
 ```sh
 scripts/build.sh           # fmt check, clippy, tests, release build (prints size)
-scripts/build.sh --install # same, then copy to ~/bin/imapx
+scripts/build.sh --install # same, then copy to ~/.local/bin/imapx
 scripts/build.sh --skip-checks
 
 scripts/e2e-greenmail.sh   # end-to-end test against a throwaway Greenmail IMAP server (docker)
