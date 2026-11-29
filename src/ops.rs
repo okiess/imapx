@@ -151,12 +151,13 @@ pub fn rm(
     let set = crate::connection::uid_set(&uids);
 
     if args.permanent {
-        require_yes(options)?;
+        // A dry run changes nothing, so it needs no confirmation.
         if options.dry_run {
             println!("dry-run: UID STORE {set} +FLAGS.SILENT (\\Deleted)");
             println!("dry-run: {}", expunge_command(&set, capabilities.uidplus));
             return Ok(());
         }
+        require_yes(options)?;
         client.select(&folder)?;
         client.mark_deleted(&uids)?;
         client.expunge(&uids, capabilities.uidplus)?;
@@ -683,6 +684,30 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind(), crate::error::Kind::Refused);
         assert!(client.deleted.is_empty());
+    }
+
+    #[test]
+    fn permanent_dry_run_needs_no_yes() {
+        let mut client = MockClient::default();
+        let account = account();
+        let args = RmArgs {
+            uids: vec!["1".into()],
+            folder: None,
+            permanent: true,
+        };
+        rm(
+            &mut client,
+            Capabilities::default(),
+            &account,
+            &args,
+            MutateOptions {
+                dry_run: true,
+                yes: false,
+            },
+        )
+        .expect("dry run must not require --yes");
+        assert!(client.deleted.is_empty());
+        assert!(client.expunged.is_empty());
     }
 
     #[test]
