@@ -193,17 +193,25 @@ pub fn list(
     Ok(())
 }
 
+/// Fields understood by `folders --fields`.
+pub const FOLDER_FIELDS: [&str; 4] = ["name", "messages", "unseen", "attributes"];
+
 /// Render `imapx folders`.
 pub fn folders(
     entries: &[(MailboxEntry, Option<MailboxStatus>)],
     mode: OutputMode,
     fields: &Option<Vec<String>>,
 ) -> Result<(), AppError> {
-    const FOLDER_FIELDS: [&str; 4] = ["name", "messages", "unseen", "attributes"];
     if let Some(fields) = fields {
         validate_fields(fields, &FOLDER_FIELDS)?;
     }
-    let selected = selected_fields(fields, &FOLDER_FIELDS[..3]);
+    // Without counts only the name is interesting, so no empty columns appear.
+    let default_fields: &[&str] = if entries.iter().any(|(_, status)| status.is_some()) {
+        &FOLDER_FIELDS[..3]
+    } else {
+        &FOLDER_FIELDS[..1]
+    };
+    let selected = selected_fields(fields, default_fields);
 
     match mode {
         OutputMode::Quiet => {
@@ -459,6 +467,14 @@ mod tests {
     fn flag_names_are_normalised() {
         assert_eq!(trim_flag("\\Seen"), "seen");
         assert_eq!(trim_flag("$Forwarded"), "$forwarded");
+    }
+
+    #[test]
+    fn folders_default_columns_depend_on_counts() {
+        let with_counts = selected_fields(&None, &FOLDER_FIELDS[..3]);
+        assert_eq!(with_counts, vec!["name", "messages", "unseen"]);
+        let without_counts = selected_fields(&None, &FOLDER_FIELDS[..1]);
+        assert_eq!(without_counts, vec!["name"]);
     }
 
     #[test]
