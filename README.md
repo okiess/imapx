@@ -16,7 +16,8 @@ imapx config check            # verify config, TLS, login, trash detection
 ## Install
 
 ```sh
-cargo install --path .        # or: cargo build --release
+scripts/build.sh --install    # builds and copies to ~/bin/imapx
+cargo install --path .        # alternative: cargo-managed install
 ```
 
 Requires Rust 1.98+. On macOS TLS uses the system Security.framework; on Linux
@@ -146,9 +147,10 @@ Exit codes (documented so agents can branch on them):
 ## Development
 
 ```sh
-cargo fmt
-cargo clippy -- -D warnings
-cargo test
+scripts/build.sh           # fmt check, clippy, tests, release build (prints size)
+scripts/build.sh --install # same, then copy to ~/bin/imapx
+scripts/build.sh --skip-checks
+
 scripts/e2e-greenmail.sh   # end-to-end test against a throwaway Greenmail IMAP server (docker)
 ```
 
