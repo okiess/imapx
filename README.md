@@ -1,0 +1,161 @@
+# imapx
+
+Minimal, fast IMAP CLI to **read and tidy a mailbox** - built for humans and for
+AI agents. IMAP only: no SMTP, no sending, no local cache.
+
+```
+imapx folders                 # mailboxes (optionally with counts)
+imapx list --unread -n 5      # newest messages, compact, one per line
+imapx show 4711               # one message in detail
+imapx mark 4711 --read        # set/clear \Seen or \Flagged
+imapx rm 4711                 # move to trash
+imapx move 4711 Archive       # move elsewhere
+imapx config check            # verify config, TLS, login, trash detection
+```
+
+## Install
+
+```sh
+cargo install --path .        # or: cargo build --release
+```
+
+Requires Rust 1.98+. On macOS TLS uses the system Security.framework; on Linux
+`libssl-dev` is needed (native-tls).
+
+## Configuration
+
+`~/.config/imapx/config.toml` (override with `--config` or `$IMAPX_CONFIG`).
+Create it with `imapx config example > ~/.config/imapx/config.toml` and
+`chmod 600`.
+
+```toml
+default_account = "main"
+
+[accounts.main]
+host         = "imap.example.com"
+port         = 993
+username     = "me@example.com"
+security     = "tls"          # "tls" (993) | "starttls" (143) | "plain"
+trash        = "Trash"        # optional, autodetected otherwise
+timeout_secs = 20
+
+[accounts.main.auth]
+env = "IMAPX_PASSWORD_MAIN"
+```
+
+Multiple accounts are supported: `imapx --account work list`.
+
+### Password sources
+
+Resolved in this order, first hit wins:
+
+1. `accounts.<name>.auth.env` (if set and non-empty)
+2. `$IMAPX_PASSWORD_<ACCOUNT>` (upper case, non-alphanumerics become `_`)
+3. `$IMAPX_PASSWORD`
+4. `auth.command` - shell command, stdout is trimmed (e.g. `security find-generic-password -w -s imap-main`)
+5. `auth.file` - file content, trimmed (`~/` is expanded)
+6. `auth.password` - plaintext, discouraged
+
+`auth.keyring` is accepted but not implemented yet; point `auth.command` at
+`security find-generic-password` instead. Passwords never appear in output,
+`--json` payloads or error messages.
+
+## Commands
+
+| Command | Notes |
+|---|---|
+| `folders [--counts] [--pattern '*']` | `LIST`; `--counts` adds an extra `STATUS` per selectable mailbox |
+| `list [MAILBOX] [-n N] [--unread] [--since WHEN] [--from P] [--subject P]` | newest first, `-n 0` = all, `--since` takes `7d`, `24h`, `today`, `2026-11-01` |
+| `show <UID\|MAILBOX/UID> [--html] [--raw] [--headers-only] [--max-body-bytes N]` | text/plain preferred, HTML converted to text, 32 KiB cap by default |
+| `mark <UID...\|all> (--read\|--unread\|--flag\|--unflag) [-f MAILBOX]` | |
+| `rm <UID...\|all> [--permanent] [-f MAILBOX]` | default: move to trash, `--permanent` needs `--yes` |
+| `move <UID...\|all> MAILBOX [-f MAILBOX]` | uses `UID MOVE` when available, else COPY + STORE + EXPUNGE |
+| `config check\|path\|example` | |
+
+Global flags: `--config PATH`, `--account NAME`, `--dry-run`, `--yes`, `--debug`.
+
+## Safety and correctness
+
+- `list` and `show` never change flags: `EXAMINE` (read-only) plus
+  `BODY.PEEK[...]` only. Reading a message does **not** mark it as read.
+- Destructive actions are opt-in: `rm` moves to trash, `rm --permanent`
+  requires `--yes`, `--dry-run` prints the planned IMAP commands instead of
+  running them.
+- Trash detection: `trash` in the config, else the `\Trash` special-use
+  attribute, else names like `Trash`, `Papierkorb`, `Deleted Items`,
+  `INBOX.Trash`. If nothing matches, imapx stops and asks for the config key.
+- Messages are always addressed by **UID**, never by sequence number.
+- The config file is checked for permissive permissions (`chmod 600` warning).
+
+## Agent-friendly output
+
+Default output is plain text, one message per line, tab separated:
+`uid  date(RFC3339)  from  subject  size  flags`, where `flags` are the
+semantic ones (`unread`, `flagged`, `answered`, `draft`).
+
+```sh
+imapx list -n 3
+# 4821  2026-11-29T09:12:03+01:00  Mario Rossi <mario@example.com>  AW: SAM update  18422  unread
+```
+
+* `--json` / `--jsonl` - stable field names, ISO-8601 dates, `null` for missing values,
+  plus an explicit `unread` boolean next to the raw `flags` array
+* `--quiet` - only UIDs, one per line (perfect for piping)
+* `--fields uid,from,subject` - trim columns/keys to save tokens
+  (list fields: `uid`, `date`, `from`, `subject`, `size`, `flags`, `unread`)
+
+Recipes:
+
+```sh
+# mark everything unseen as read
+imapx list --unread --quiet | xargs -n 50 imapx mark --read
+
+# read the newest unread message and move it away afterwards
+uid=$(imapx list --unread --quiet | head -1)
+imapx show "$uid"
+imapx move "$uid" Archive
+
+# what would a cleanup do?
+imapx rm all --dry-run
+```
+
+Exit codes (documented so agents can branch on them):
+
+| Code | Meaning |
+|---|---|
+| 0 | success (also: empty result) |
+| 1 | usage/config error |
+| 2 | UID or mailbox not found |
+| 3 | login failed |
+| 4 | network/TLS error |
+| 5 | server said NO/BAD |
+| 6 | refused (destructive action without `--yes`) |
+
+## Notes and limits
+
+* UIDs are per mailbox. After `imapx move`, the message has a **new** UID in the
+  target mailbox - address it with `MAILBOX/<new-uid>`.
+* `imapx show` fetches the whole message (`BODY.PEEK[]`) and only prints up to
+  `--max-body-bytes`; large mails cost one full download.
+* HTML-only mails are converted to text by mail-parser; `--html` gives you the
+  raw HTML part.
+* One connection per invocation, no daemon, no cache.
+
+## Development
+
+```sh
+cargo fmt
+cargo clippy -- -D warnings
+cargo test
+scripts/e2e-greenmail.sh   # end-to-end test against a throwaway Greenmail IMAP server (docker)
+```
+
+Layout: `cli.rs` (arguments), `config.rs`/`credentials.rs` (settings and
+secrets), `connection.rs` (TLS/login plus the `MailClient` trait),
+`ops.rs` (command logic), `message.rs` (MIME via mail-parser), `output.rs`
+(rendering), `error.rs` (exit-code mapping).
+
+## Not included (by design)
+
+SMTP/sending, attachment download, OAuth2, mailbox creation, full-text search
+beyond IMAP `SEARCH`, offline cache/daemon mode.
