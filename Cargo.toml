@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.98"
 description = "Minimal, agent-friendly IMAP CLI (read and tidy a mailbox)"
 license = "MIT"
+authors = ["Oliver Kiessler <kiessler@inceedo.com>"]
 default-run = "imapx"
 
 [dependencies]
