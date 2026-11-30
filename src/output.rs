@@ -245,7 +245,7 @@ pub fn folders(
     }
 
     for (entry, status) in entries {
-        let mut columns: Vec<String> = selected
+        let columns: Vec<String> = selected
             .iter()
             .map(|field| match field.as_str() {
                 "name" => entry.name.clone(),
@@ -255,11 +255,6 @@ pub fn folders(
                 _ => String::new(),
             })
             .collect();
-        if let Some(status) = status
-            && !selected.iter().any(|f| f == "messages")
-        {
-            columns.push(status.messages.to_string());
-        }
         println!("{}", columns.join("\t"));
     }
     Ok(())
