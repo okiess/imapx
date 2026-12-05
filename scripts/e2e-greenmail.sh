@@ -8,6 +8,7 @@ CONTAINER=imapx-e2e
 IMAP_PORT=3143
 SMTP_PORT=3025
 BIN=${BIN:-./target/debug/imapx}
+SMTPX_BIN=${SMTPX_BIN:-./target/debug/smtpx}
 WORKDIR=$(mktemp -d)
 CONFIG="$WORKDIR/config.toml"
 FAILURES=0
@@ -15,54 +16,64 @@ FAILURES=0
 log() { printf '\n== %s\n' "$*" >&2; }
 pass() { printf 'PASS  %s\n' "$*" >&2; }
 fail() {
-    printf 'FAIL  %s\n' "$*" >&2
-    FAILURES=$((FAILURES + 1))
+  printf 'FAIL  %s\n' "$*" >&2
+  FAILURES=$((FAILURES + 1))
 }
 
 cleanup() {
-    docker rm -f "$CONTAINER" >/dev/null 2>&1
-    rm -rf "$WORKDIR"
+  docker rm -f "$CONTAINER" >/dev/null 2>&1
+  rm -rf "$WORKDIR"
 }
 trap cleanup EXIT
 
 expect_exit() {
-    local expected=$1 name=$2
-    shift 2
-    local output
-    output=$("$@" 2>&1)
-    local code=$?
-    if [ "$code" -eq "$expected" ]; then
-        pass "$name (exit $code)"
-    else
-        fail "$name: expected exit $expected, got $code: $output"
-    fi
-    printf '%s' "$output"
+  local expected=$1 name=$2
+  shift 2
+  local output
+  output=$("$@" 2>&1)
+  local code=$?
+  if [ "$code" -eq "$expected" ]; then
+    pass "$name (exit $code)"
+  else
+    fail "$name: expected exit $expected, got $code: $output"
+  fi
+  printf '%s' "$output"
 
 }
 
 expect_contains() {
-    local haystack=$1 needle=$2 name=$3
-    if printf '%s' "$haystack" | grep -qF -- "$needle"; then
-        pass "$name"
-    else
-        fail "$name: \"$needle\" not found in: $haystack"
-    fi
+  local haystack=$1 needle=$2 name=$3
+  if printf '%s' "$haystack" | grep -qF -- "$needle"; then
+    pass "$name"
+  else
+    fail "$name: \"$needle\" not found in: $haystack"
+  fi
 }
 
-[ -x "$BIN" ] || { echo "missing binary: $BIN (cargo build first)"; exit 1; }
+[ -x "$BIN" ] || {
+  echo "missing binary: $BIN (cargo build first)"
+  exit 1
+}
+[ -x "$SMTPX_BIN" ] || {
+  echo "missing binary: $SMTPX_BIN (cargo build first)"
+  exit 1
+}
 
 log "starting greenmail"
 docker rm -f "$CONTAINER" >/dev/null 2>&1
 docker run -d --rm --name "$CONTAINER" \
-    -p "$IMAP_PORT:3143" -p "$SMTP_PORT:3025" -p 3993:3993 \
-    -e GREENMAIL_OPTS='-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=test:pass@example.com' \
-    greenmail/standalone:latest >/dev/null || { echo "docker run failed"; exit 1; }
+  -p "$IMAP_PORT:3143" -p "$SMTP_PORT:3025" -p 3993:3993 \
+  -e GREENMAIL_OPTS='-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=test:pass@example.com' \
+  greenmail/standalone:latest >/dev/null || {
+  echo "docker run failed"
+  exit 1
+}
 
 for _ in $(seq 1 30); do
-    if python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1',$IMAP_PORT))==0 else 1)"; then
-        break
-    fi
-    sleep 1
+  if python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1',$IMAP_PORT))==0 else 1)"; then
+    break
+  fi
+  sleep 1
 done
 
 log "seeding mailboxes and messages"
@@ -100,7 +111,7 @@ send("Second mail", "Body two\n")
 send("Third mail", "Body three\n")
 PY
 
-cat > "$CONFIG" <<EOF
+cat >"$CONFIG" <<EOF
 default_account = "e2e"
 
 [accounts.e2e]
@@ -112,10 +123,16 @@ timeout_secs = 10
 
 [accounts.e2e.auth]
 password = "pass"
+
+[accounts.e2e.smtp]
+host = "127.0.0.1"
+port = $SMTP_PORT
+security = "plain"
 EOF
 chmod 600 "$CONFIG"
 
 IMAPX=("$BIN" --config "$CONFIG")
+SMTPX=("$SMTPX_BIN" --config "$CONFIG")
 
 log "config check"
 out=$(expect_exit 0 "config check" "${IMAPX[@]}" config check)
@@ -140,7 +157,7 @@ after=$("${IMAPX[@]}" list --unread --quiet)
 log "json and fields"
 out=$("${IMAPX[@]}" list -n 1 --json)
 printf '%s' "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[0]['unread'] is True" \
-    && pass "json has unread flag" || fail "json invalid or unread missing: $out"
+  && pass "json has unread flag" || fail "json invalid or unread missing: $out"
 out=$("${IMAPX[@]}" list -n 1 --fields uid --quiet)
 case "$out" in 3) pass "quiet prints uids" ;; *) fail "quiet output: $out" ;; esac
 
@@ -179,6 +196,12 @@ printf '%s' "$out" | grep -qx "1" && fail "uid 1 still in INBOX" || pass "uid 1 
 log "not found"
 expect_exit 2 "show 999" "${IMAPX[@]}" show 999 >/dev/null
 
+log "smtpx send and read back"
+expect_exit 0 "smtpx send" "${SMTPX[@]}" send --to test@example.com --from test@example.com --subject "smtpx roundtrip" --body "sent via smtpx"
+sleep 1
+out=$("${IMAPX[@]}" list --subject "smtpx roundtrip")
+expect_contains "$out" "smtpx roundtrip" "smtpx message delivered to INBOX"
+
 log "auth failure"
 sed -i.bak 's/password = "pass"/password = "wrong"/' "$CONFIG"
 expect_exit 3 "wrong password" "${IMAPX[@]}" list >/dev/null
@@ -186,8 +209,8 @@ mv "$CONFIG.bak" "$CONFIG"
 
 printf '\n'
 if [ "$FAILURES" -eq 0 ]; then
-    echo "e2e: all checks passed"
-    exit 0
+  echo "e2e: all checks passed"
+  exit 0
 fi
 echo "e2e: $FAILURES check(s) failed"
 exit 1

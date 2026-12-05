@@ -5,14 +5,26 @@ code.
 
 ## What this project is
 
-imapx is a minimal, agent-friendly IMAP CLI to **read and tidy a mailbox**.
-IMAP only: no SMTP, no sending, no attachment download, no local cache or
-daemon. One connection per invocation, messages always addressed by UID.
+This repo contains two small, agent-friendly CLIs that share one config file:
+
+- **imapx** — read and tidy a mailbox over IMAP (no sending).
+- **smtpx** — send a text/plain message over SMTP (no attachments, no HTML).
+
+imapx is IMAP only; smtpx is SMTP only. No local cache or daemon; one
+connection per invocation; imapx always addresses messages by UID.
 
 - Language: **Rust** (edition 2024), `rust-version = "1.98"`.
 - Human language for code, comments, variables and commit messages: **English**.
 - Scope is deliberately small — resist feature creep (see "Not included" in
   the README).
+
+### Layout
+
+The package is a lib + two binaries. `src/lib.rs` exposes the shared modules
+(`config`, `credentials`, `error`); `src/main.rs` is the `imapx` binary and
+`src/bin/smtpx.rs` is the `smtpx` binary. `smtpx` reuses the config, credential
+resolution and exit-code mapping from the lib.
+
 
 ## Commands
 
@@ -21,7 +33,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test                     # unit + CLI tests, no server needed
 scripts/build.sh               # fmt + clippy + tests + release build (prints size)
-scripts/build.sh --install     # same, then copy to ~/.local/bin/imapx
+scripts/build.sh --install     # same, then copy to ~/.local/bin/imapx and smtpx
 scripts/build.sh --skip-checks # skip fmt/clippy/tests
 scripts/e2e-greenmail.sh       # end-to-end against throwaway GreenMail (needs docker)
 ```
@@ -43,6 +55,7 @@ These are the point of the tool and are asserted by tests and the PR template:
   everywhere, including `trash` in config).
 - Messages are always addressed by **UID**, never by sequence number.
 - Passwords never appear in output, `--json` payloads, or error messages.
+- `smtpx send` has an offline `--dry-run` and keeps stdout empty on success.
 
 ### Exit codes
 
@@ -86,8 +99,9 @@ them (see `src/connection.rs`):
 
 ## Security notes
 
-imapx handles mailbox credentials. Any change to credential handling, TLS, or
-anything that could leak message data or secrets is security-relevant — see
-`SECURITY.md` (report privately to <kiessler@inceedo.com>, do not open a public
-issue). Out of scope: attachment download, OAuth2, mailbox creation, full-text
-search beyond IMAP `SEARCH`, offline/daemon mode.
+imapx and smtpx handle mailbox credentials. Any change to credential handling,
+TLS, SMTP transport, or anything that could leak message data or secrets is
+security-relevant — see `SECURITY.md` (report privately to
+<kiessler@inceedo.com>, do not open a public issue). Out of scope: attachments,
+OAuth2, mailbox creation, full-text search beyond IMAP `SEARCH`, offline/daemon
+mode.

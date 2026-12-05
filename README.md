@@ -3,6 +3,9 @@
 Minimal, fast IMAP CLI to **read and tidy a mailbox** - built for humans and for
 AI agents. IMAP only: no SMTP, no sending, no local cache.
 
+`smtpx` (in this same repo) is its companion for **sending** mail - see the
+["smtpx"](#smtpx-sending) section.
+
 ```
 imapx folders                 # mailboxes (optionally with counts)
 imapx list --unread -n 5      # newest messages, compact, one per line
@@ -42,6 +45,13 @@ timeout_secs = 20
 
 [accounts.main.auth]
 env = "IMAPX_PASSWORD_MAIN"
+
+# optional: SMTP settings for `smtpx send`
+# [accounts.main.smtp]
+# host     = "smtp.example.com"
+# port     = 587
+# security = "starttls"      # "tls" (465) | "starttls" (587) | "plain"
+# username = "me@example.com"  # optional, defaults to the account username
 ```
 
 Multiple accounts are supported: `imapx --account work list`.
@@ -144,6 +154,35 @@ Exit codes (documented so agents can branch on them):
   raw HTML part.
 * One connection per invocation, no daemon, no cache.
 
+## smtpx (sending)
+
+`smtpx` sends a text/plain message from the command line, reading the same
+config file as `imapx`. Add an `[accounts.<name>.smtp]` section to the account:
+
+```toml
+[accounts.main.smtp]
+host     = "smtp.example.com"
+port     = 587              # default 587
+security = "starttls"       # "tls" (465) | "starttls" (587) | "plain"
+username = "me@example.com" # optional, defaults to the account username
+# credentials default to the account credentials; override with
+# [accounts.main.smtp.auth]  (same fields as [accounts.main.auth])
+```
+
+```sh
+echo "Hi Oliver" | smtpx send --to o@example.com --subject "Update"
+smtpx send --to a@example.com --cc b@example.com --subject "Hi" --body "text"
+smtpx send --to a@example.com --subject "Hi" --body "text" --dry-run  # offline preview
+```
+
+- Body comes from `--body` or stdin (stdin is the agent-friendly default).
+- `--to` (required), `--cc` and `--bcc` are repeatable and comma-separated.
+- `--from` defaults to the account/smtp username; `Name <email>` is accepted.
+- `--dry-run` prints the envelope without connecting; on success stdout stays
+  empty (a confirmation goes to stderr).
+- Exit codes match `imapx` (1 usage, 3 auth, 4 network, 5 server rejected).
+- No attachments and no HTML body in this version.
+
 ## Development
 
 ```sh
@@ -161,8 +200,8 @@ secrets), `connection.rs` (TLS/login plus the `MailClient` trait),
 
 ## Not included (by design)
 
-SMTP/sending, attachment download, OAuth2, mailbox creation, full-text search
-beyond IMAP `SEARCH`, offline cache/daemon mode.
+Attachments, HTML bodies, OAuth2, mailbox creation, full-text search beyond
+IMAP `SEARCH`, offline cache/daemon mode.
 
 ## Server quirks this CLI already handles
 

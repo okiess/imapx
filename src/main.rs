@@ -1,10 +1,7 @@
 //! imapx - a minimal, agent friendly IMAP CLI.
 
 mod cli;
-mod config;
 mod connection;
-mod credentials;
-mod error;
 mod message;
 mod ops;
 mod output;
@@ -15,10 +12,11 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use crate::cli::{Cli, Command, ConfigCommand};
-use crate::config::{Account, Security};
 use crate::connection::Connection;
-use crate::error::classify;
 use crate::ops::MutateOptions;
+use imapx::config::{self, Account, Security};
+use imapx::credentials;
+use imapx::error::classify;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -80,7 +78,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
 
     let config = config::load(&config_path)?;
     let (account_name, account) = config.account(cli.account.as_deref())?;
-    let password = credentials::resolve(account_name, account)?;
+    let password = credentials::resolve(account_name, &account.auth)?;
 
     let mut connection = Connection::open(account_name, account, &password)?;
     if cli.debug {
@@ -160,6 +158,14 @@ username = "me@example.com"
 [accounts.main.auth]
 env = "IMAPX_PASSWORD_MAIN"
 # or: command = "security find-generic-password -w -s imap-main -a me@example.com"
+
+# optional: SMTP settings for `smtpx send`
+# [accounts.main.smtp]
+# host     = "smtp.example.com"
+# port     = 587
+# security = "starttls"      # "tls" (465) | "starttls" (587) | "plain"
+# username = "me@example.com"  # optional, defaults to the account username
+# password defaults to the account credentials above
 "#
     .to_string()
 }

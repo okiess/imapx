@@ -34,6 +34,9 @@ pub struct Account {
     pub timeout_secs: u64,
     #[serde(default)]
     pub auth: Auth,
+    /// Optional SMTP settings used by `smtpx`. `smtpx` refuses to send without it.
+    #[serde(default)]
+    pub smtp: Option<SmtpConfig>,
 }
 
 /// Transport security of the IMAP connection.
@@ -45,6 +48,35 @@ pub enum Security {
     Tls,
     /// Plain connection upgraded via `STARTTLS` (usually port 143).
     Starttls,
+    /// No encryption. Needs an explicit opt-in on the command line.
+    Plain,
+}
+
+/// SMTP settings for one account (`smtpx send`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmtpConfig {
+    pub host: String,
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+    /// Optional; defaults to the account username.
+    pub username: Option<String>,
+    #[serde(default)]
+    pub security: SmtpSecurity,
+    /// Optional; defaults to the account credentials when omitted.
+    #[serde(default)]
+    pub auth: Option<Auth>,
+}
+
+/// Transport security of the SMTP connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SmtpSecurity {
+    /// Plain connection upgraded via `STARTTLS` (usually port 587).
+    #[default]
+    Starttls,
+    /// Implicit TLS (usually port 465).
+    Tls,
     /// No encryption. Needs an explicit opt-in on the command line.
     Plain,
 }
@@ -82,6 +114,10 @@ fn default_port() -> u16 {
 
 fn default_timeout() -> u64 {
     DEFAULT_TIMEOUT_SECS
+}
+
+fn default_smtp_port() -> u16 {
+    587
 }
 
 /// Resolve the config file path: `--config`, `$IMAPX_CONFIG`, else XDG-ish default.
@@ -156,6 +192,23 @@ impl Config {
                 return Err(AppError::usage(format!(
                     "config: accounts.{name}.auth needs one of env, command, file, keyring or password"
                 )));
+            }
+            if let Some(smtp) = &account.smtp {
+                if smtp.host.trim().is_empty() {
+                    return Err(AppError::usage(format!(
+                        "config: accounts.{name}.smtp.host is empty"
+                    )));
+                }
+                if smtp.host.contains(char::is_whitespace) || smtp.host.contains('/') {
+                    return Err(AppError::usage(format!(
+                        "config: accounts.{name}.smtp.host must be a bare hostname"
+                    )));
+                }
+                if smtp.port == 0 {
+                    return Err(AppError::usage(format!(
+                        "config: accounts.{name}.smtp.port is 0"
+                    )));
+                }
             }
         }
         if let Some(default) = &self.default_account
@@ -286,5 +339,77 @@ env = "MAIN_PASS"
         let text = MINIMAL.replace("default_account = \"main\"\n", "");
         let config = parse(&text).unwrap();
         assert_eq!(config.account(None).unwrap().0, "main");
+    }
+
+    #[test]
+    fn missing_smtp_section_is_allowed() {
+        let config = parse(MINIMAL).unwrap();
+        assert!(config.accounts["main"].smtp.is_none());
+    }
+
+    #[test]
+    fn parses_smtp_section_with_defaults() {
+        let text = r#"
+[accounts.main]
+host = "imap.example.com"
+username = "me@example.com"
+
+[accounts.main.auth]
+env = "PW"
+
+[accounts.main.smtp]
+host = "smtp.example.com"
+"#;
+        let config = parse(text).unwrap();
+        let smtp = config.accounts["main"].smtp.as_ref().unwrap();
+        assert_eq!(smtp.host, "smtp.example.com");
+        assert_eq!(smtp.port, 587);
+        assert_eq!(smtp.security, SmtpSecurity::Starttls);
+        assert!(smtp.username.is_none());
+        assert!(smtp.auth.is_none());
+    }
+
+    #[test]
+    fn parses_smtp_username_and_auth_override() {
+        let text = r#"
+[accounts.main]
+host = "imap.example.com"
+username = "me@example.com"
+
+[accounts.main.auth]
+env = "PW"
+
+[accounts.main.smtp]
+host = "smtp.example.com"
+port = 465
+security = "tls"
+username = "sender@example.com"
+
+[accounts.main.smtp.auth]
+env = "SMTP_PW"
+"#;
+        let config = parse(text).unwrap();
+        let smtp = config.accounts["main"].smtp.as_ref().unwrap();
+        assert_eq!(smtp.port, 465);
+        assert_eq!(smtp.security, SmtpSecurity::Tls);
+        assert_eq!(smtp.username.as_deref(), Some("sender@example.com"));
+        assert_eq!(smtp.auth.as_ref().unwrap().env.as_deref(), Some("SMTP_PW"));
+    }
+
+    #[test]
+    fn rejects_empty_smtp_host() {
+        let text = r#"
+[accounts.main]
+host = "imap.example.com"
+username = "me@example.com"
+
+[accounts.main.auth]
+env = "PW"
+
+[accounts.main.smtp]
+host = " "
+"#;
+        let err = parse(text).unwrap_err();
+        assert!(err.contains("smtp.host is empty"), "unexpected: {err}");
     }
 }

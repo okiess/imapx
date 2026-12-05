@@ -2,16 +2,14 @@
 
 use std::path::PathBuf;
 
-use crate::config::{Account, Auth};
+use crate::config::Auth;
 use crate::error::AppError;
 
-/// Resolve the password for an account.
+/// Resolve the password for an account (or an SMTP override) from an [`Auth`].
 ///
 /// Order: `auth.env` (if configured) -> `IMAPX_PASSWORD_<ACCOUNT>` -> `IMAPX_PASSWORD`
 /// -> `auth.command` -> `auth.file` -> `auth.password`.
-pub fn resolve(account_name: &str, account: &Account) -> Result<String, AppError> {
-    let auth = &account.auth;
-
+pub fn resolve(account_name: &str, auth: &Auth) -> Result<String, AppError> {
     if let Some(var) = &auth.env
         && let Ok(value) = std::env::var(var)
         && !value.is_empty()
@@ -144,7 +142,7 @@ fn expand_tilde(path: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Auth;
+    use crate::config::{Account, Auth};
 
     fn account(auth: Auth) -> Account {
         Account {
@@ -155,6 +153,7 @@ mod tests {
             trash: None,
             timeout_secs: 20,
             auth,
+            smtp: None,
         }
     }
 
@@ -167,7 +166,7 @@ mod tests {
             password: Some("plaintext".into()),
             ..Default::default()
         });
-        assert_eq!(resolve("test", &acc).unwrap(), "from-env");
+        assert_eq!(resolve("test", &acc.auth).unwrap(), "from-env");
         unsafe { std::env::remove_var("IMAPX_TEST_ENV_PASS") };
     }
 
@@ -175,7 +174,7 @@ mod tests {
     fn generic_env_falls_back() {
         unsafe { std::env::set_var("IMAPX_PASSWORD_MAIN", "generic") };
         let acc = account(Auth::default());
-        assert_eq!(resolve("main", &acc).unwrap(), "generic");
+        assert_eq!(resolve("main", &acc.auth).unwrap(), "generic");
         unsafe { std::env::remove_var("IMAPX_PASSWORD_MAIN") };
     }
 
@@ -185,7 +184,7 @@ mod tests {
             password: Some("secret".into()),
             ..Default::default()
         });
-        assert_eq!(resolve("plain", &acc).unwrap(), "secret");
+        assert_eq!(resolve("plain", &acc.auth).unwrap(), "secret");
     }
 
     #[test]
@@ -194,7 +193,7 @@ mod tests {
             command: Some("printf 'cmd-pass\\n'".into()),
             ..Default::default()
         });
-        assert_eq!(resolve("cmd", &acc).unwrap(), "cmd-pass");
+        assert_eq!(resolve("cmd", &acc.auth).unwrap(), "cmd-pass");
     }
 
     #[test]
@@ -203,7 +202,7 @@ mod tests {
             command: Some("exit 7".into()),
             ..Default::default()
         });
-        let err = resolve("cmd", &acc).unwrap_err();
+        let err = resolve("cmd", &acc.auth).unwrap_err();
         assert_eq!(err.kind(), crate::error::Kind::Usage);
     }
 
@@ -213,7 +212,7 @@ mod tests {
             keyring: Some("imap".into()),
             ..Default::default()
         });
-        let err = resolve("kr", &acc).unwrap_err();
+        let err = resolve("kr", &acc.auth).unwrap_err();
         assert!(err.to_string().contains("not supported yet"));
     }
 
@@ -226,13 +225,13 @@ mod tests {
             file: Some(path.to_string_lossy().into_owned()),
             ..Default::default()
         });
-        assert_eq!(resolve("file", &acc).unwrap(), "file-pass");
+        assert_eq!(resolve("file", &acc.auth).unwrap(), "file-pass");
     }
 
     #[test]
     fn missing_everything_names_the_account() {
         let acc = account(Auth::default());
-        let err = resolve("lonely", &acc).unwrap_err();
+        let err = resolve("lonely", &acc.auth).unwrap_err();
         assert!(err.to_string().contains("\"lonely\""));
     }
 }

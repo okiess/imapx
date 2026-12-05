@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use imap::types::{Flag, NameAttribute};
 
-use crate::config::{Account, Security};
-use crate::error::{AppError, from_imap};
 use crate::utf7;
+use imapx::config::{Account, Security};
+use imapx::error::{AppError, from_imap};
 
 /// Server capabilities we care about.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

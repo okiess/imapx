@@ -4,8 +4,8 @@ use serde_json::{Map, Value, json};
 
 use crate::cli::OutputMode;
 use crate::connection::{MailboxEntry, MailboxStatus, RawMessage};
-use crate::error::AppError;
 use crate::message::{self, ParsedMessage, Summary};
+use imapx::error::AppError;
 
 /// A message row as shown by `imapx list`.
 #[derive(Debug, Clone)]
@@ -475,7 +475,7 @@ mod tests {
     #[test]
     fn unknown_field_is_rejected() {
         let err = validate_fields(&["bogus".to_string()], &LIST_FIELDS).unwrap_err();
-        assert_eq!(err.kind(), crate::error::Kind::Usage);
+        assert_eq!(err.kind(), imapx::error::Kind::Usage);
     }
 
     #[test]

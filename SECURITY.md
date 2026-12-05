@@ -27,9 +27,11 @@ to stay anonymous).
 
 ## Scope
 
-- Credential handling (`auth.command`, `auth.env`, `auth.file`, keyring).
+- Credential handling (`auth.command`, `auth.env`, `auth.file`, keyring), for
+  both `imapx` and `smtpx`.
 - TLS/connection security and certificate validation.
 - Anything that could expose passwords, message bodies, or headers.
-- Command injection via mailbox names, patterns, or config values.
+- Command injection via mailbox names, patterns, addresses, or config values.
+- SMTP sending (`smtpx`): message content, headers, and transport.
 
 Out of scope: usability bugs and feature requests (use the issue tracker).

@@ -1,11 +1,11 @@
 //! Implementation of the subcommands, independent of clap and of the process.
 
 use crate::cli::{FoldersArgs, ListArgs, MarkArgs, MoveArgs, RmArgs, ShowArgs};
-use crate::config::Account;
 use crate::connection::{Capabilities, FlagOp, MailClient};
-use crate::error::AppError;
 use crate::message;
 use crate::output::{self, ListRow, ShowFormat};
+use imapx::config::Account;
+use imapx::error::AppError;
 
 /// Mailbox used when the caller does not name one.
 const DEFAULT_MAILBOX: &str = "INBOX";
@@ -565,6 +565,7 @@ mod tests {
             trash: None,
             timeout_secs: 20,
             auth: Default::default(),
+            smtp: None,
         }
     }
 
@@ -659,7 +660,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(err.kind(), crate::error::Kind::Usage);
+        assert_eq!(err.kind(), imapx::error::Kind::Usage);
     }
 
     #[test]
@@ -682,7 +683,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(err.kind(), crate::error::Kind::Refused);
+        assert_eq!(err.kind(), imapx::error::Kind::Refused);
         assert!(client.deleted.is_empty());
     }
 
@@ -825,7 +826,7 @@ mod tests {
             ..Default::default()
         };
         let err = resolve_trash(&mut client, None, "INBOX").unwrap_err();
-        assert_eq!(err.kind(), crate::error::Kind::Usage);
+        assert_eq!(err.kind(), imapx::error::Kind::Usage);
         assert!(err.to_string().contains("trash"));
     }
 
@@ -847,7 +848,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(err.kind(), crate::error::Kind::Usage);
+        assert_eq!(err.kind(), imapx::error::Kind::Usage);
     }
 
     #[test]

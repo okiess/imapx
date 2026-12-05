@@ -1,8 +1,9 @@
 # Contributing to imapx
 
 Thanks for your interest in contributing. imapx is a small, focused IMAP CLI:
-read and tidy a mailbox, with machine-friendly output and safe defaults. Keep
-that scope in mind when proposing changes.
+read and tidy a mailbox, with machine-friendly output and safe defaults. `smtpx`
+(in the same repo) sends mail with the same philosophy. Keep that scope in mind
+when proposing changes.
 
 ## Getting started
 
@@ -50,3 +51,4 @@ Please preserve these properties, they are the point of the tool:
 - Every mutation has a `--dry-run`, and destructive actions are opt-in.
 - Exit codes are stable and documented in the README; match on the code.
 - UTF-7 mailbox names work as UTF-8 on the command line.
+- `smtpx send` has an offline `--dry-run` and keeps stdout empty on success.
