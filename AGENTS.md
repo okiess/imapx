@@ -38,7 +38,7 @@ scripts/build.sh --skip-checks # skip fmt/clippy/tests
 scripts/e2e-greenmail.sh       # end-to-end against throwaway GreenMail (needs docker)
 ```
 
-CI runs `fmt`, `clippy`, `build`, and `test` on ubuntu and macos
+CI runs `fmt`, `clippy`, `build`, and `test` on ubuntu
 (`.github/workflows/ci.yml`). On Linux, `native-tls` needs `libssl-dev`.
 
 ## Behaviour guarantees (do not break)
