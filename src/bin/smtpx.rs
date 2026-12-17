@@ -13,7 +13,7 @@ use imapx::config::{self, SmtpConfig, SmtpSecurity};
 use imapx::credentials;
 use imapx::error::{AppError, classify};
 
-use lettre::message::Mailbox;
+use lettre::message::{Mailbox, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 
@@ -216,7 +216,7 @@ fn build_message(
         builder = builder.bcc(mailbox.clone());
     }
     builder
-        .body(body.to_string())
+        .singlepart(SinglePart::plain(body.to_string()))
         .map_err(|e| AppError::usage(format!("invalid message: {e}")))
 }
 
@@ -288,5 +288,61 @@ fn from_smtp(context: &str, err: &lettre::transport::smtp::Error) -> AppError {
         AppError::network(format!("{context}: {text}"))
     } else {
         AppError::server(format!("{context}: {text}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn formatted(subject: &str, body: &str) -> String {
+        let from: Mailbox = "me@example.com".parse().expect("from");
+        let to: Vec<Mailbox> = vec!["a@example.com".parse().expect("to")];
+        let message = build_message(&from, &to, &[], &[], Some(subject), body).expect("message");
+        String::from_utf8(message.formatted()).expect("utf-8 message")
+    }
+
+    fn transfer_encoding(message: &str) -> String {
+        message
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Transfer-Encoding: "))
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+    }
+
+    #[test]
+    fn ascii_body_sets_plain_utf8_content_type_and_7bit() {
+        let message = formatted("Hi", "hello");
+        assert!(message.contains("Content-Type: text/plain; charset=utf-8"));
+        assert_eq!(transfer_encoding(&message), "7bit");
+    }
+
+    #[test]
+    fn umlaut_body_is_safely_encoded() {
+        let message = formatted("Grüße", "Grüße aus Köln");
+        assert!(message.contains("Content-Type: text/plain; charset=utf-8"));
+        assert!(
+            matches!(
+                transfer_encoding(&message).as_str(),
+                "quoted-printable" | "base64"
+            ),
+            "unexpected encoding: {}",
+            transfer_encoding(&message)
+        );
+        let body = message.split_once("\r\n\r\n").expect("header/body split").1;
+        assert!(!body.contains('ü') && !body.contains('ö'), "raw 8-bit body");
+    }
+
+    #[test]
+    fn umlaut_body_round_trips() {
+        let message = formatted("Grüße", "Grüße aus Köln");
+        let parsed = mail_parser::MessageParser::new()
+            .parse(message.as_bytes())
+            .expect("parsed message");
+        assert_eq!(
+            parsed.body_text(0).as_deref().map(str::trim),
+            Some("Grüße aus Köln")
+        );
     }
 }
